@@ -1,0 +1,23 @@
+{
+  "UUID_PATTERN": "[0-9A-F]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+  "APPIUM_SESSION": {
+    "capabilities": {
+      "alwaysMatch": {
+        "platformName": "iOS",
+        "appium:automationName": "XCUITest",
+        "appium:udid": "00008140-001C602E3C8A801C",
+        "appium:xcodeOrgId": "84CHLTK6Q8",
+        "appium:xcodeSigningId": "Apple Development",
+        "appium:updatedWDABundleId": "com.julien.WebDriverAgentRunner",
+        "appium:bundleId": "com.rover.Rover-com",
+        "appium:allowProvisioningUpdates": true,
+        "appium:codeSignStyle": "Automatic",
+        "appium:showXcodeLog": true,
+        "appium:wdaEventloopIdleDelay": 0.5,
+        "appium:waitForQuiescence": true,
+        "appium:animationCoolOffTimeout": 1.0,
+        "appium:newCommandTimeout": 3600
+      }
+    }
+  }
+}

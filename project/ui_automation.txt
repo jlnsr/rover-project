@@ -1,0 +1,28 @@
+{
+  "UUID_PATTERN": "[0-9A-F]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+  "SETUP_SESSION": "JSON_DATA=$(cat ui_automation.json); APPIUM_SESS=$(echo \"$JSON_DATA\" | jq -r '.APPIUM_SESSION');",
+  "START_APPIUM": "\
+    if [[ $(curl -s http://0.0.0.0:4723/status | \
+    jq -r '.value.ready') == 'true' ]]; then \
+        SESSID=$(curl -s -X POST http://0.0.0.0:4723/session \
+            -H 'Content-Type: application/json' \
+            -d \"$APPIUM_SESS\" | \
+            jq -r '.value.sessionId // .sessionId'); \
+    else \
+        echo 'Error: Appium server is not ready.'; \
+    fi",
+  "APPIUM_SESSION": {
+    "capabilities": {
+      "alwaysMatch": {
+        "platformName": "iOS",
+        "appium:automationName": "XCUITest",
+        "appium:udid": "00008140-001C602E3C8A801C",
+        "appium:xcodeOrgId": "84CHLTK6Q8",
+        "appium:xcodeSigningId": "Apple Development",
+        "appium:updatedWDABundleId": "com.julien.WebDriverAgentRunner",
+        "appium:bundleId": "com.rover.Rover-com",
+        "appium:newCommandTimeout": 3600
+      }
+    }
+  }
+}

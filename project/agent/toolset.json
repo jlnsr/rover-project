@@ -1,0 +1,51 @@
+[
+  {
+    "name": "inspect_source",
+    "description": "Captures the active screen's XML source tree into the CURR_SOURCE variable. Must be invoked first on every new screen or after state transitions. Pass -id|--get-page-id flag to get the hash signature from the source, -p n|--preview n to preview the first n characters of the source, 200 by default if no such n provided.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "get_page_id": {
+          "type": "boolean",
+          "description": "Pass true (-id) to return the unique page signature hash."
+        },
+        "preview_source": {
+          "type": "boolean",
+          "description" : "Pass true (-p) to preview the raw XML source."
+        },
+        "full_source": {
+          "type": "boolean",
+          "description" : "Pass true (-f) to inspect the entire, raw XML source."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "click_element",
+    "description": "Executes an XCTest touch event on an interactive UI element. Used both for standard DFS exploration (tapping buttons, links, or cells) and for clearing anomalous UI hurdles (tapping modal 'X', 'Cancel', or 'Done' controls).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "element_type": {
+          "type": "string",
+          "description": "The exact XCUIElementType class (e.g., 'XCUIElementTypeButton', 'XCUIElementTypeCell', 'XCUIElementTypeLink')."
+        },
+        "label_or_name": {
+          "type": "string",
+          "description": "The exact accessibility label, identifier, or text attribute of the element to interact with."
+        }
+      },
+      "required": ["element_type", "label_or_name"]
+    }
+  },
+  {
+    "name": "go_back",
+    "description": "Executes the default, low-cost deterministic back navigation command to unwind the navigation hierarchy to the immediate predecessor page. Used as the primary mechanism for standard branch backtracking.",
+    "input_schema": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    }
+  }
+]

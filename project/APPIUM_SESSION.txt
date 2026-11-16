@@ -1,0 +1,13 @@
+'{
+  "capabilities": {
+    "alwaysMatch": {
+      "platformName": "iOS",
+      "appium:automationName": "XCUITest",
+      "appium:udid": "00008140-001C602E3C8A801C",
+      "appium:xcodeOrgId": "84CHLTK6Q8",
+      "appium:xcodeSigningId": "Apple Development",
+      "appium:updatedWDABundleId": "com.julien.WebDriverAgentRunner",
+      "appium:newCommandTimeout": 300
+    }
+  }
+}'
