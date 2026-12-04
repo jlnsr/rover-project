@@ -8,6 +8,11 @@ store_queried_elements() {
 
     # Determine target array name: use $2 if provided, otherwise default to "queried_elements"
     local target_var_name="${2:-queried_elements}"
+    local source="${3:-}"
+    if [[ -z "$source" ]]; then
+        inspect_source >/dev/null || return $?
+        source="$CURR_SOURCE"
+    fi
 
     # Store results of query in temporary array
     local temp_results=()
@@ -15,7 +20,7 @@ store_queried_elements() {
     # Read line-by-line into Bash array
     while IFS= read -r line; do
         [[ -n "$line" ]] && temp_results+=("$line")
-    done < <(echo "$CURR_SOURCE" | python3 -c '
+    done < <(echo "$source" | python3 -c '
         import sys, json, xml.etree.ElementTree as ET
 
         element_type = sys.argv[1]

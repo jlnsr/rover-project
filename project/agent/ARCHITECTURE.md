@@ -1,4 +1,4 @@
-I am building a Python ReAct Orchestrator using the Anthropic SDK to systematically crawl the Rover app in a depth-first manner. This agent uses a suite of custom Bash utilities that wrap Appium CLI commands to perform automated interactions on the Rover app running on the iOS device.
+I am building a Python ReAct Orchestrator using the google-genai SDK and gemini-flash-2.5 model to systematically crawl the Rover app in a depth-first manner. This agent uses a suite of custom Bash utilities that wrap Appium CLI commands to perform automated interactions on the Rover app running on the iOS device.
 
 Current architecture & invariants to preserve:
 1. Tool Execution (`execute_tool`):

@@ -9,15 +9,24 @@ click_element() {
 
     echo "Locating element '$identifier' via predicate..."
 
-    # Native iOS Predicate: matches name OR label (exact match)
-    local predicate="type == '$element_type' AND (name == '$identifier' OR label == '$identifier')"
+    # Use JQ to construct the predicate string, and safely inject element accessibility labels
+    # rather than naive string interpolation, which can break if label contains special chars
+    # Double-quoted predicate literals allow apostrophes in accessibility labels.
+    local request_body
+    request_body=$(jq -cn \
+        --arg element_type "$element_type" \
+        --arg identifier "$identifier" \
+        '{
+            using: "-ios predicate string",
+            value: ("type == \($element_type | tojson) AND (name == \($identifier | tojson) OR label == \($identifier | tojson))")
+        }')
 
     # 1. Locate the element
     local response
     # use iOS predicate string to get XCUITest to locate the element
     response=$(curl -s -X POST "$APPIUM_URL/session/$SESSID/element" \
         -H "Content-Type: application/json" \
-        -d "{\"using\": \"-ios predicate string\", \"value\": \"$predicate\"}")
+        -d "$request_body")
 
     # Extract W3C / Legacy Element ID
     local element_id

@@ -46,12 +46,12 @@ inspect_source() {
         return 1
     fi
 
+    export CURR_SOURCE
+
     # Dymamically determine/accumulate output
-    # a. Character-delimited output?
-    # b. JSON output
     if (( get_page_id )); then
         local page_id="$(get_page_id "$CURR_SOURCE")"
-        echo "$page_id"
+        echo "PAGE_ID:$page_id"
     fi;
 
     if (( show_preview )); then
@@ -60,8 +60,5 @@ inspect_source() {
         eval "content=\"\${CURR_SOURCE${preview_slice}}\""
         echo "$content"
     fi;
-    # If the function returns these 2 items (page_id AND content), will splitting on the line-break be an issue?
-    # Since, content may contain linebreaks as well?
-    # Or, we are gauranteed to safely get both intact data values by splitting on the FIRST linebreak, since page_id will have no line breaks?
     return 0
 }

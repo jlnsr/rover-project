@@ -1,4 +1,9 @@
 query_element() {
+  if [[ "$1" == "-h" || "$1" == "--help" ]]; then
+    echo 'Usage: query_element <element_type> [-h|--help] [-f|--format] [-o|--opening-only] [-fn|--first-n <n>] [-s|--store-results]'
+    return 0
+  fi
+
   if [[ -z "$1" ]]; then
     echo 'No element type specified to the query' >&2
     return 1
@@ -15,6 +20,10 @@ query_element() {
   # Parse options
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      -h|--help)
+        echo 'Usage: query_element <element_type> [-h|--help] [-f|--format] [-o|--opening-only] [-fn|--first-n <n>] [-s|--store-results]'
+        return 0
+        ;;
       -f|--format)
         format=1
         shift 1
@@ -38,11 +47,13 @@ query_element() {
         shift 1
         ;;
       *)
-        echo "Unknown option: $1. Options: -f, -fn, -o, -s, --format, --first-n, --opening-only, --store-results"
+        echo "Unknown option: $1. Options: -h, -f, -fn <n>, -o, -s, --help, --format, --first-n, --opening-only, --store-results"
         return 1
         ;;
     esac
   done
+
+  inspect_source >/dev/null || return $?
 
   echo "$CURR_SOURCE" | xmllint --xpath "//$element" - | {
     local i=1
@@ -71,6 +82,6 @@ query_element() {
   }
 
   if ((store_results)); then
-    store_queried_elements "$element"
+    store_queried_elements "$element" "" "$CURR_SOURCE"
   fi
 }

@@ -1,9 +1,9 @@
-echo -e 'Use:\nload_automation_env'
-function load_automation_env() {
-    # one overload of this function is to load just one specific file
+echo 'In manual/pipleline mode, run load_bash_utils to load Bash utilities.'
+function load_bash_utils() {
+    # one overload of this script is to load just one specific file
     if [[ ! -z "$1" ]]; then
         if [[ ! -f "$1" ]]; then
-            echo "Error: Automation config file '$1' not found."
+            echo "Error: Bash utility file '$1' not found."
             return 1
         fi
         source "$1"
@@ -14,6 +14,9 @@ function load_automation_env() {
     FUNCTION_TABLE=()
     for file in ./lib/*.sh; do
         if [[ -f "$file" ]]; then
+            # Don't source executable_wrapper, for agent mode only
+            [[ "${file##*/}" == "executable_wrapper.sh" ]] && continue
+            
             source "$file"; 
             echo "Loaded: $file"
 
@@ -22,6 +25,8 @@ function load_automation_env() {
             FUNCTION_TABLE+=("${file}")
         fi
     done
+
+    export FUNCTION_TABLE
 
     echo 'These functions can be found with: declare -F OR function_table OR echo "${FUNCTION_TABLE[@]}"'
 }

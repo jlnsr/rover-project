@@ -1,11 +1,9 @@
 get_element_types() {
-    if [[ -z "$CURR_SOURCE" && -z "$1" ]]; then
-        echo "Error: No source provided. Please provide a source string or run INSPECT_SOURCE first."
-        return 1
+    local curr_source="$1"
+    if [[ -z "$curr_source" ]]; then
+        inspect_source >/dev/null || return $?
+        curr_source="$CURR_SOURCE"
     fi
-
-    # there is either a global source or a source passed as an argument
-    local curr_source=${CURR_SOURCE:-$1}
 
     element_types=()
     local i=1
