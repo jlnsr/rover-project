@@ -1,7 +1,12 @@
 import json
 import subprocess
 import os
+import sys
+from time import sleep
+from unittest import result
 from google import genai
+from data_models.stack_frame import StackFrame
+from data_models.ui_action import UIAction
 
 client = genai.Client(http_options={"timeout": 90_000})
 
@@ -27,20 +32,42 @@ INTERACTION_TOOLS = [
     for tool in TOOL_SCHEMA
 ]
 
+ACTION_INVENTORY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "pending_actions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "element_type": {"type": "string"},
+                    "identifier": {"type": "string"},
+                    "label": {"type": "string"},
+                },
+                "required": ["element_type", "identifier", "label"],
+            },
+        },
+    },
+    "required": ["pending_actions"],
+}
+
 history = [
     {
         "type": "user_input",
         "content": [
             {
                 "type": "text",
-                "text": "Begin exhaustive DFS traversal of the Rover app starting from the current screen.",
+                "text": "Begin exhaustive DFS traversal of the Rover\
+                app starting from the current screen.",
             }
         ],
     }
 ]
 
 # task specific state-management infrastructure
-visited_pages=set()
+exploring={}
+fully_explored={}
+stack_frames=[]
 
 def get_lib_abspath():
     # determine the path to lib (utilities dir) from __file__ by traversing up the directory tree
@@ -104,7 +131,7 @@ def execute_tool(tool_name: str, tool_input: dict) -> str:
         first_line, _, xml_body = raw_output.partition("\n")
         result["page_id"] = first_line.removeprefix("PAGE_ID:").strip()
         result["xml_source"] = xml_body.strip()
-    
+
     # Define result schema based on success or failure
     result["status"] = "success"
     if completed_proc.returncode != 0:
@@ -141,87 +168,145 @@ MAX_STEPS=20
 MAX_SUCCESSFUL_CLICKS = 6
 successful_click_count = 0
 step_count=0
-tool_count={
-    "inspect_source":0,
-    "click_element":0,
-    "go_back":0
-}
 stop_react_loop = False
 current_page_id = None
 
-while step_count < MAX_STEPS:
-    print(f"Requesting {MODEL} (step {step_count + 1}/{MAX_STEPS})...", flush=True)
+# ReAct loop initialization
+def get_inventory(page_id, xml_source, in_main_loop=True):
+    history.append(
+        {
+            "type": "user_input",
+            "content": [
+                {
+                    "type": "text",
+                    "text": (
+                        "Decision mode: continue. Return the eligible pending actions "
+                        "for this page using the required JSON response format.\n"
+                        f"Page ID: {page_id}\n"
+                        f"XML source:\n{xml_source}"
+                    ),
+                }
+            ],
+        }
+    )
     interaction = client.interactions.create(
         model=MODEL,
         input=history,
         system_instruction=SYSTEM_PROMPT,
         generation_config={"max_output_tokens": 2048},
-        tools=INTERACTION_TOOLS,
+        response_format={
+            "type": "text",
+            "mime_type": "application/json",
+            "schema": ACTION_INVENTORY_SCHEMA,
+        },
         store=False,
     )
+    if not in_main_loop and not interaction.output_text:
+        raise ValueError("The LLM returned no action inventory for the root page.")
 
-    steps = interaction.steps or []
-    print(f"Received {len(steps)} interaction step(s) from {MODEL}.", flush=True)
-    history.extend(step.model_dump() for step in steps)
-    function_calls = [step for step in steps if step.type == "function_call"]
+    action_inventory = json.loads(interaction.output_text)
+    return [
+        UIAction(**action) for action in
+        action_inventory["pending_actions"]
+    ]
 
-    # no tools requested
-    if not function_calls:
-        print(interaction.output_text or "...")
-        break
-
-    # Execute tool requests
-    for function_call in function_calls:
-        tool_name = function_call.name
-        tool_input = function_call.arguments or {}
-        print(f"Executing tool: {tool_name}...", flush=True)
-        tool_result = json.loads(execute_tool(tool_name, tool_input))
-        print(f"Tool finished: {tool_name} ({tool_result['status']}).", flush=True)       
-        history.append(
-            {
-                "type": "function_result",
-                "name": tool_name,
-                "call_id": function_call.id,
-                "result": [
-                    {
-                        "type": "text",
-                        "text": json.dumps(tool_result),
-                    }
-                ],
-            }
-        )
-
-        if tool_name == "inspect_source":
-            tool_count["inspect_source"] += 1
-            # apply pruning
-            if (
-                tool_count["inspect_source"] >= 4
-                and tool_count["inspect_source"] % 2 == 0
-            ):
-                context_prune(history)
-            # safely key into the dictionary to avoid KeyError if "page_id" is missing
-            if tool_result.get("page_id"):
-                current_page_id = tool_result["page_id"]
-                print(f"Current screen PAGE_ID:{current_page_id}", flush=True)
-
-        tool_successful = tool_result["status"] == "success"
-        if tool_name in ["click_element", "go_back"] and tool_successful:
-            successful_click_count += 1
-            current_page_id = None
-
-        # Relay tool failure
-        if "error_message" in tool_result:
-            print(tool_result["error_message"])
-
-        # BEGINNING OF: applying test controls
-        if successful_click_count >= MAX_SUCCESSFUL_CLICKS:
-            print("Reached maximum succesful clicks. Stopping the REACT loop.")
-            stop_react_loop = True
+# Run inspect_source tool
+result = json.loads(execute_tool("inspect_source", {"full_source": True}))
+# process result of tool call
+if result.get("status") != "success":
+    print("Initial inspect_source tool failed. Exiting.")
+    print("Make sure the app is open and an appium session is setup")
+    sys.exit(1)
+curr_page_id = result.get("page_id")
+# Get inventory
+pending_actions = get_inventory(
+    page_id,
+    result.get("xml_source", ""),
+    in_main_loop=False
+)
+# Create a stack frame and transition data
+frame = StackFrame(
+    page_id,
+    None,None,
+    pending_actions,
+)
+exploring[curr_page_id] = frame
+stack_frames += [frame]
+prev_page_id = curr_page_id
+entered_by = pending_actions.pop()
+# Execute action
+result = execute_tool("click_element", {
+    "element_type": entered_by.element_type,
+    "label_or_name": 
+        entered_by.label or entered_by.identifier
+})
+# process result of tool call
+if result.get("status") != "success":
+    print(result.get("error_message"))
+    print("Initial transition from root page failed.")
+    sys.exit(1)
+# ReAct loop
+while step_count < MAX_STEPS:
+    # run inspect_source, and check success
+    def message_1():
+        print(f"inspect_source tool failed after {prev_page_id} at\
+        {step_count} steps. Waiting to try again...")
+        print("Waiting to try again...")
+        sleep(4)
+    def message_2():
+        print("Requires manual intervention")
+    # runs at least once
+    for func in [message_1, message_2]:
+        result = json.loads(
+                execute_tool("inspect_source", {"full_source": True}))
+        successful = result.get("status") == "success"
+        if successful:
             break
+        func()
 
-    if stop_react_loop:
-        break
-    # END OF: applying test controls
+    # Confirm page identity
+    curr_page_id = result.get("page_id")
+    same_page = curr_page_id == prev_page_id
+    pending_actions = None
+    if same_page:
+        # get the StackFrame
+        stack_frame = exploring[ prev_page_id ]
+        pending_actions = stack_frame.pending_actions
+
+    # Classify page
+    backtrack_reasons = [
+        curr_page_id in exploring,
+        curr_page_id in fully_explored
+    ]
+    # Create a stack frame
+    if not any(backtrack_reasons) and not same_page:
+        # get inventory for the new page
+        pending_actions = get_inventory(
+            curr_page_id, result.get("xml_source", ""))
+        # create stack frame
+        stack_frame = StackFrame(
+            curr_page_id,
+            prev_page_id,
+            entered_by,
+            pending_actions
+        )
+        # update meta data
+        exploring[curr_page_id] = stack_frame
+        stack_frames += [stack_frame]
+
+    backtrack_reasons += [ not pending_actions ]
+    if any(backtrack_reasons):
+        print()
+        # backtrack...
+
+    # Execute next pending action
+    prev_page_id = curr_page_id
+    entered_by = pending_actions.pop()
+    result = execute_tool("click_element", {
+        "element_type": entered_by.element_type,
+        "label_or_name": 
+            entered_by.label or entered_by.identifier
+    })
 
     step_count += 1
     print()
