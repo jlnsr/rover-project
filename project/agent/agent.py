@@ -3,7 +3,6 @@ import subprocess
 import os
 import sys
 from time import sleep
-from unittest import result
 from google import genai
 from data_models.stack_frame import StackFrame
 from data_models.ui_action import UIAction
@@ -163,15 +162,6 @@ def context_prune(conversation):
         del result["xml_source"]
         result_part["text"] = json.dumps(result)
 
-# AGENT ORCHESTRATOR: REACT (Reason + Act) LOOP
-MAX_STEPS=20
-MAX_SUCCESSFUL_CLICKS = 6
-successful_click_count = 0
-step_count=0
-stop_react_loop = False
-current_page_id = None
-
-# ReAct loop initialization
 def get_inventory(page_id, xml_source, in_main_loop=True):
     history.append(
         {
@@ -203,13 +193,22 @@ def get_inventory(page_id, xml_source, in_main_loop=True):
     )
     if not in_main_loop and not interaction.output_text:
         raise ValueError("The LLM returned no action inventory for the root page.")
-
+    # what if we ARE in the main loop and the LLM doesn't return a list
     action_inventory = json.loads(interaction.output_text)
     return [
         UIAction(**action) for action in
         action_inventory["pending_actions"]
     ]
 
+# AGENT ORCHESTRATOR: REACT (Reason + Act) LOOP
+MAX_STEPS=20
+MAX_SUCCESSFUL_CLICKS = 6
+successful_click_count = 0
+step_count=0
+stop_react_loop = False
+current_page_id = None
+
+# ReAct loop initialization
 # Run inspect_source tool
 result = json.loads(execute_tool("inspect_source", {"full_source": True}))
 # process result of tool call
@@ -220,13 +219,13 @@ if result.get("status") != "success":
 curr_page_id = result.get("page_id")
 # Get inventory
 pending_actions = get_inventory(
-    page_id,
+    curr_page_id,
     result.get("xml_source", ""),
     in_main_loop=False
 )
 # Create a stack frame and transition data
 frame = StackFrame(
-    page_id,
+    curr_page_id,
     None,None,
     pending_actions,
 )
@@ -235,11 +234,13 @@ stack_frames += [frame]
 prev_page_id = curr_page_id
 entered_by = pending_actions.pop()
 # Execute action
-result = execute_tool("click_element", {
-    "element_type": entered_by.element_type,
-    "label_or_name": 
-        entered_by.label or entered_by.identifier
-})
+result = json.loads(
+    execute_tool("click_element", {
+        "element_type": entered_by.element_type,
+        "label_or_name": 
+            entered_by.label or entered_by.identifier
+    })
+)
 # process result of tool call
 if result.get("status") != "success":
     print(result.get("error_message"))
@@ -267,23 +268,25 @@ while step_count < MAX_STEPS:
     # Confirm page identity
     curr_page_id = result.get("page_id")
     same_page = curr_page_id == prev_page_id
+    # variable assignment takes 1 of 3 paths
     pending_actions = None
+    stack_frame = StackFrame(*[None]*4)
     if same_page:
-        # get the StackFrame
-        stack_frame = exploring[ prev_page_id ]
-        pending_actions = stack_frame.pending_actions
+        # or stack_frames[-1]?
+        pending_actions = exploring[ prev_page_id ].pending_actions
 
     # Classify page
-    backtrack_reasons = [
-        curr_page_id in exploring,
+    already_visited = (
+        curr_page_id in exploring or
         curr_page_id in fully_explored
-    ]
-    # Create a stack frame
-    if not any(backtrack_reasons) and not same_page:
+    )
+
+    # Create a stack frame & inventory
+    if not already_visited:
         # get inventory for the new page
         pending_actions = get_inventory(
             curr_page_id, result.get("xml_source", ""))
-        # create stack frame
+        # create new stack frame
         stack_frame = StackFrame(
             curr_page_id,
             prev_page_id,
@@ -294,19 +297,22 @@ while step_count < MAX_STEPS:
         exploring[curr_page_id] = stack_frame
         stack_frames += [stack_frame]
 
-    backtrack_reasons += [ not pending_actions ]
-    if any(backtrack_reasons):
-        print()
-        # backtrack...
+    backtrack_reasons = (
+        (already_visited and not same_page) or
+        not pending_actions
+    )
+    if backtrack_reasons:
+        parent_page_id = stack_frame.parent_page_id or prev_page_id
+        # backtrack()
 
     # Execute next pending action
     prev_page_id = curr_page_id
     entered_by = pending_actions.pop()
-    result = execute_tool("click_element", {
+    result = json.loads(execute_tool("click_element", {
         "element_type": entered_by.element_type,
         "label_or_name": 
             entered_by.label or entered_by.identifier
-    })
+    }))
 
     step_count += 1
     print()
