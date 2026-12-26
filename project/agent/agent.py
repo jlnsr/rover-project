@@ -50,6 +50,25 @@ ACTION_INVENTORY_SCHEMA = {
     "required": ["pending_actions"],
 }
 
+BACKTRACK_CANDIDATES_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "candidates": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "element_type": {"type": "string"},
+                    "identifier": {"type": "string"},
+                    "label": {"type": "string"},
+                },
+                "required": ["element_type", "identifier", "label"],
+            },
+        },
+    },
+    "required": ["candidates"],
+}
+
 history = [
     {
         "type": "user_input",
@@ -67,6 +86,7 @@ history = [
 exploring={}
 fully_explored={}
 stack_frames=[]
+page_sources={}
 
 def get_lib_abspath():
     # determine the path to lib (utilities dir) from __file__ by traversing up the directory tree
@@ -200,6 +220,228 @@ def get_inventory(page_id, xml_source, in_main_loop=True):
         action_inventory["pending_actions"]
     ]
 
+def get_backtrack_candidates(page_id, page_source, target_page_id, target_page_source, attempted_actions=()):
+    attempted_text = "\n".join(
+        f"- {action.element_type}: {action.label or action.identifier}"
+        for action in attempted_actions
+    ) or "(none)"
+    prompt = (
+        "Decision mode: backtrack. Return a ranked list of candidate UI actions "
+        "for the CURRENT page, best candidate first, that may navigate toward "
+        "the TARGET page. Do not execute actions. Return an empty candidates "
+        "list if no suitable action is visible.\n"
+        f"Current page ID: {page_id}\n"
+        f"Target page ID: {target_page_id}\n"
+        f"Actions already attempted on the current page: {attempted_text}\n"
+        f"Current page XML:\n{page_source}\n"
+        f"Target page XML:\n{target_page_source}"
+    )
+    interaction = client.interactions.create(
+        model=MODEL,
+        input=[
+            {
+                "type": "user_input",
+                "content": [{"type": "text", "text": prompt}],
+            }
+        ],
+        system_instruction=SYSTEM_PROMPT,
+        generation_config={"max_output_tokens": 2048},
+        response_format={
+            "type": "text",
+            "mime_type": "application/json",
+            "schema": BACKTRACK_CANDIDATES_SCHEMA,
+        },
+        store=False,
+    )
+    if not interaction.output_text:
+        print("The LLM returned no backtracking candidate response.")
+        return []
+
+    try:
+        payload = json.loads(interaction.output_text)
+    except json.JSONDecodeError as error:
+        print(f"Invalid JSON in backtracking response: {error}")
+        return []
+
+    if not isinstance(payload, dict) or not isinstance(payload.get("candidates"), list):
+        print("Backtracking response must contain a candidates list.")
+        return []
+
+    candidates = []
+    for candidate in payload["candidates"]:
+        if not isinstance(candidate, dict):
+            print("Ignoring malformed backtracking candidate.")
+            continue
+        if not all(
+            isinstance(candidate.get(field), str)
+            for field in ("element_type", "identifier", "label")
+        ):
+            print("Ignoring backtracking candidate with invalid fields.")
+            continue
+        candidates.append(UIAction(**candidate)) #<--
+    return candidates
+
+def inspect_current_page():
+    result = json.loads(execute_tool("inspect_source", {"full_source": True}))
+    if result.get("status") != "success":
+        print(result.get("error_message", "Page inspection failed during backtracking."))
+        return None
+    page_id = result.get("page_id")
+    page_source = result.get("xml_source")
+    if not page_id or not page_source:
+        print("Page inspection did not return a page ID and XML source.")
+        return None
+    page_sources[page_id] = page_source
+    return page_id, page_source
+
+def execute_backtrack_action(action):
+    result = json.loads(
+        execute_tool(
+            "click_element",
+            {
+                "element_type": action.element_type,
+                "label_or_name": action.label or action.identifier,
+            },
+        )
+    )
+    if result.get("status") != "success":
+        print(result.get("error_message", "Backtracking click failed."))
+    return inspect_current_page()
+
+def bounded_search(
+    origin_page_id,
+    origin_page_source,
+    target_page_id,
+    target_page_source,
+    max_steps=3,
+    additional_target_ids=(),
+):
+    curr_page_id = origin_page_id
+    curr_source = origin_page_source
+    targets = {target_page_id, *additional_target_ids}
+    visited_page_ids = {curr_page_id}
+    steps_taken = 0
+    attempted_by_page = {}
+
+    while curr_page_id not in targets:
+        if steps_taken >= max_steps:
+            print("Bounded backtracking search reached its step limit.")
+            return False, curr_page_id, curr_source
+
+        attempted = attempted_by_page.setdefault(curr_page_id, [])
+        candidates = get_backtrack_candidates(
+            curr_page_id,
+            curr_source,
+            target_page_id,
+            target_page_source,
+            attempted,
+        )
+        action = next((candidate for candidate in candidates if candidate not in attempted), None)
+        if action is None:
+            print(f"No untried recovery action was returned for page {curr_page_id}.")
+            return False, curr_page_id, curr_source
+
+        attempted.append(action)
+        observed = execute_backtrack_action(action)
+        steps_taken += 1
+        if observed is None:
+            return False, None, None
+
+        next_page_id, next_source = observed
+        if next_page_id in targets:
+            return True, next_page_id, next_source
+        if next_page_id == curr_page_id:
+            curr_source = next_source
+            continue
+        if next_page_id in visited_page_ids:
+            print("Bounded backtracking search encountered a page cycle.")
+            return False, next_page_id, next_source
+
+        visited_page_ids.add(next_page_id)
+        curr_page_id, curr_source = next_page_id, next_source
+
+    return True, curr_page_id, curr_source
+
+def backtrack(origin_page_id, target_page_id):
+    origin_source = page_sources.get(origin_page_id)
+    target_source = page_sources.get(target_page_id)
+    if not origin_source or not target_source:
+        print("Backtracking requires cached source for both origin and target pages.")
+        return 1
+
+    candidates = get_backtrack_candidates(
+        origin_page_id,
+        origin_source,
+        target_page_id,
+        target_source,
+    )
+    if not candidates:
+        print(f"No backtracking candidates were returned for page {origin_page_id}.")
+        return 1
+
+    pages_hit = {}
+    max_convergences = 0
+    action_to_max_converged_page = None
+    tried_actions = set()
+
+    for action in candidates:
+        if action in tried_actions:
+            continue
+        tried_actions.add(action)
+
+        observed = execute_backtrack_action(action)
+        if observed is None:
+            return 1
+        curr_page_id, curr_source = observed
+
+        if curr_page_id == target_page_id:
+            return 0
+        if curr_page_id == origin_page_id:
+            continue
+
+        page_data = pages_hit.setdefault(curr_page_id, {"times_hit": 0})
+        page_data["times_hit"] += 1
+        if page_data["times_hit"] > max_convergences:
+            max_convergences = page_data["times_hit"]
+            action_to_max_converged_page = action
+
+        returned, return_page_id, return_source = bounded_search(
+            curr_page_id,
+            curr_source,
+            origin_page_id,
+            origin_source,
+            additional_target_ids={target_page_id},
+        )
+        if returned and return_page_id == target_page_id:
+            return 0
+        if not returned:
+            if return_page_id is None or return_source is None:
+                return 1
+            found, _, _ = bounded_search(
+                return_page_id,
+                return_source,
+                target_page_id,
+                target_source,
+            )
+            return 0 if found else 1
+
+    if max_convergences >= 2 and action_to_max_converged_page is not None:
+        observed = execute_backtrack_action(action_to_max_converged_page)
+        if observed is None:
+            return 1
+        curr_page_id, curr_source = observed
+        if curr_page_id == target_page_id:
+            return 0
+        found, _, _ = bounded_search(
+            curr_page_id,
+            curr_source,
+            target_page_id,
+            target_source,
+        )
+        return 0 if found else 1
+
+    return 1
+
 # AGENT ORCHESTRATOR: REACT (Reason + Act) LOOP
 MAX_STEPS=20
 MAX_SUCCESSFUL_CLICKS = 6
@@ -217,6 +459,8 @@ if result.get("status") != "success":
     print("Make sure the app is open and an appium session is setup")
     sys.exit(1)
 curr_page_id = result.get("page_id")
+if curr_page_id and result.get("xml_source"):
+    page_sources[curr_page_id] = result["xml_source"]
 # Get inventory
 pending_actions = get_inventory(
     curr_page_id,
@@ -267,6 +511,8 @@ while step_count < MAX_STEPS:
 
     # Confirm page identity
     curr_page_id = result.get("page_id")
+    if curr_page_id and result.get("xml_source"):
+        page_sources[curr_page_id] = result["xml_source"]
     same_page = curr_page_id == prev_page_id
     # variable assignment takes 1 of 3 paths
     pending_actions = None
@@ -297,13 +543,34 @@ while step_count < MAX_STEPS:
         exploring[curr_page_id] = stack_frame
         stack_frames += [stack_frame]
 
-    backtrack_reasons = (
-        (already_visited and not same_page) or
+    backtrack_reasons = [
+        (already_visited and not same_page),
         not pending_actions
-    )
-    if backtrack_reasons:
+    ]
+    if any(backtrack_reasons):
         parent_page_id = stack_frame.parent_page_id or prev_page_id
-        # backtrack()
+        result = backtrack(
+            curr_page_id,
+            parent_page_id
+        )
+
+        if result != 0:
+            print("Backtracking failed; stopping traversal for manual recovery.")
+            break
+
+        # success
+        if stack_frame.page_id == curr_page_id and not stack_frame.pending_actions:
+            exploring.pop(curr_page_id, None)
+            fully_explored[ curr_page_id ] = stack_frame
+            if stack_frames and stack_frames[-1] is stack_frame:
+                stack_frames.pop()
+
+        curr_page_id = parent_page_id
+        prev_page_id = parent_page_id
+        # don't change state for previously visited pages
+        # signal to LLM that backtrack succesful
+        # TO BE IMPLEMENTED...
+        continue
 
     # Execute next pending action
     prev_page_id = curr_page_id

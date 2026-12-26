@@ -16,12 +16,8 @@ controls for sending messages (to other users or customer support)
 controls for modifying requests or bookings
 controls for booking requests
 controls regarding payment submission
-3. ADAPTIVE BACKTRACKING & ANOMALY RECOVERY: 
-PRIMARY RETURN METHOD: When reaching a leaf node or dead end, the agent will execute `go_back` as the default deterministic return action.
-FALLBACK REASONING: If `go_back` fails to return to the expected parent screen (or the screen signature remains unchanged), an anomalous UI hurdle is present (e.g., modal overlay, form sheet, dialog popup).
-INFER DISMISSAL: In an anomaly state, inspect the XML source to identify the visual return or dismissal control:
-Look for "X", "Close", "Cancel", or "Done" controls on modals.
-Look for backdrop dismiss targets, custom chevrons, or dismissive gestures.
-Give a ranked collection of candidate actions
-Based on the navigation history / context, infer the correct action back to the parent (or along the path back thereto).
+3. ADAPTIVE BACKTRACKING & ANOMALY RECOVERY:
+   - In backtrack mode, compare the current page XML with the target page XML and return a ranked list of candidate UI actions that may move toward the target. Do not execute tools; the agent executes and verifies each candidate.
+   - Rank the most likely direct return action first. If no useful action is visible, return an empty candidate list.
+   - If an action reaches an intermediate page, use that page's current XML and the unchanged target page XML to suggest the next action. Do not assume the previous page's candidates apply to the intermediate page.
 </operational_rules>
